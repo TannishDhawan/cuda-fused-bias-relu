@@ -1,79 +1,87 @@
-Fused Bias-ReLU CUDA Kernel & PyTorch C++ Extension
+# Fused Bias-ReLU: a CUDA kernel and PyTorch C++ extension
 
-A systems-level investigation of operator fusion (BiasAdd + ReLU) on an NVIDIA Tesla T4 (Turing, sm_75), progressing from PyTorch workload profiling to a 128-bit float4 vectorized CUDA kernel integrated into PyTorch via pybind11 and benchmarked against torch.compile.
+How much does fusing `relu(x + b[c])` on NCHW float32 tensors save on an NVIDIA T4 (`sm_75`), and where does the saving come from?
 
-Engineering Progression
+## Findings
 
-1. Workload Isolation (torch.profiler): Profiled MobileNetV3-Small and isolated standalone elementwise aten::add + aten::clamp_min launch and memory overhead.
-2. Bottleneck Diagnosis (ncu): Used NVIDIA Nsight Compute and control kernels (empty_k, copy_k) to separate launch-latency-bound regimes (small tensors) from DRAM-bandwidth-bound regimes (large feature maps).
-3. Kernel Optimization (kernels.cuh):
-	• 2D Grid Mapping (grid.y = N * C): Eliminates per-element integer division/modulo ((i / hw) % c) in the hot loop.
-	• 128-bit Vectorized Loads/Stores (float4): Issues LDG.E.128 / STG.E.128 instructions when 16-byte aligned and H * W % 4 == 0, with automatic scalar fallback for unaligned or odd spatial dimensions.
-	• IEEE-754 Parity: Preserves NaN propagation (v < 0.0f ? 0.0f : v) to match PyTorch semantics (equal_nan=True).
-4. PyTorch C++ Extension & Compiler Comparison (fused_ext.cu): Wrapped the dispatcher as a native PyTorch custom op and benchmarked head-to-head against PyTorch Eager and torch.compile (Inductor/Triton).
+- **Fusion halves the cost of the unfused CUDA pair** (about 2x in the C++ sweep).
+- **At large sizes the fused scalar kernel runs at the speed of a plain copy**, so memory traffic is the limit.
+- **`float4` is not a general win.** It is 34% faster than 2D scalar at 200K elements but 3–4% slower from 800K up.
+- **Against `torch.compile` the result depends on size**, from 6.6x faster to slightly slower (0.95x).
 
-Hardware Profiling (Nsight Compute / ncu on 1×64×448×448)
+## Where the time goes
 
-Profiling the 2D-grid scalar kernel against the 128-bit float4 vectorized kernel (profile_vec4.cu) confirms that vectorization improves memory coalescing and drives sustained DRAM throughput to 85.29% of the Tesla T4 hardware peak:
+C++ benchmark on a warmed-up T4, median of 15 randomized trials (µs per call):
 
-Kernel Variant	GPU Duration (µs)	DRAM Bytes (MB)	Peak DRAM Throughput (%)	L1TEX Global Load Sectors
-Unfused Baseline (add_bias + relu)
-	997.37	225.80	—	—
-Fused 1D Scalar (bias_relu)
-	569.12	114.50	—	—
-Fused 2D Scalar (bias_relu_scalar)
-	508.58	114.06	70.50%	2,007,040
-Fused 2D float4 (bias_relu_vec4)
-	418.62	112.71	85.29%	1,705,984
+| Elements | Empty | Copy | Unfused | Fused 1D | 2D scalar | 2D `float4` |
+|---:|---:|---:|---:|---:|---:|---:|
+| 12,544 | 2.46 | 2.46 | 5.02 | 2.49 | 2.46 | 2.47 |
+| 200,704 | 2.46 | 3.48 | 8.20 | 4.73 | 4.69 | 3.09 |
+| 802,816 | 2.43 | 27.68 | 56.01 | 28.13 | 28.07 | 28.89 |
+| 12,845,056 | 2.61 | 414.0 | 829.7 | 416.1 | 415.8 | 431.3 |
+| 51,380,224 | 3.68 | 1646.1 | 3288.5 | 1651.5 | 1652.9 | 1725.0 |
 
+Up to about 50K elements a fused kernel costs the same as an empty one: launch overhead dominates.
 
-End-to-End PyTorch & torch.compile Benchmarks (NVIDIA T4, Median Latency)
+The dispatcher still picks `float4` whenever alignment allows, so large tensors pay the 3–4%.
 
+### A profiling pitfall
 
-Shape	Elements	PyTorch Eager (µs)	torch.compile (µs)	Custom float4 CUDA (µs)	Speedup vs Eager	Speedup vs compile	Effective BW (GB/s)
-1×64×8×8
-	4,096	55.71	109.57	28.13	1.98x	3.90x	1.2
-1×64×14×14
-	12,544	40.80	94.82	19.74	2.07x	4.80x	5.1
-1×64×28×28
-	50,176	39.10	92.29	20.03	1.95x	4.61x	20.0
-1×64×56×56
-	200,704	39.62	101.98	21.12	1.88x	4.83x	76.0
-1×64×112×112
-	802,816	55.10	97.57	30.75	1.79x	3.17x	208.8
-1×64×224×224
-	3,211,264	222.91	135.46	107.17	2.08x	1.26x	239.7
-1×64×448×448
-	12,845,056	863.01	426.46	420.90	2.05x	1.01x	244.1
-4×64×448×448
-	51,380,224	3388.99	2615.23	1681.41	2.02x	1.56x	244.5
+Nsight Compute reported `float4` at 417 µs and 2D scalar at 551 µs for 1×64×448×448, which looks like a 24% win. The warmed-up, randomized sweep does not reproduce it. The profiling harness has no warm-up and always runs scalar first, so clock ramp is a likely cause, though not a confirmed one. Use `ncu` here for traffic counters, not for comparing durations.
 
+DRAM traffic for the fused kernels is about 113–115 MB. An earlier run of the unfused pair measured 225.7 MB.
 
-Key Takeaways
+## Against PyTorch
 
-• Launch-Latency & Framework Overhead (≤ 1×64×112×112): Native C++/CUDA binding avoids both the second kernel launch and Python Dynamo guard overhead, outperforming PyTorch Eager by 1.79x–2.07x and torch.compile by 3.17x–4.83x.
-• DRAM-Bandwidth Ceiling (≥ 1×64×224×224): Fusing cuts global DRAM traffic by 49.4% (from 225.8 MB down to 112.7 MB), saturating sustained T4 memory bandwidth at 244.5 GB/s (85.29% of theoretical peak) and outperforming torch.compile by 1.56x at batch size 4.
+Median latency in µs, measured from Python. The custom op uses the `float4` path.
 
+| Shape | Eager | `torch.compile` | Custom | vs. eager | vs. compile |
+|---|---:|---:|---:|---:|---:|
+| 1×64×8×8 | 36.99 | 80.86 | 20.10 | 1.84x | 4.02x |
+| 1×64×14×14 | 69.66 | 214.98 | 32.51 | 2.14x | 6.61x |
+| 1×64×28×28 | 69.73 | 211.10 | 32.45 | 2.15x | 6.51x |
+| 1×64×56×56 | 55.68 | 138.88 | 30.11 | 1.85x | 4.61x |
+| 1×64×112×112 | 65.22 | 122.69 | 39.97 | 1.63x | 3.07x |
+| 1×64×224×224 | 225.38 | 169.92 | 109.09 | 2.07x | 1.56x |
+| 1×64×448×448 | 862.18 | 413.95 | 436.22 | 1.98x | 0.95x |
+| 4×64×448×448 | 3479.01 | 2060.58 | 1738.75 | 2.00x | 1.19x |
 
-Repository Structure
+Small-tensor timings are dominated by Python-side overhead and vary a lot between runs, so treat those ratios as rough. The cause of the `torch.compile` gap there has not been profiled.
 
-• kernels.cuh — Scalar & float4 vectorized 2D-grid CUDA kernels + alignment dispatcher
-• fused_ext.cu — PyTorch C++ / pybind11 extension
-• bench_pytorch.py — Correctness suite (equal_nan=True + odd shapes) & benchmark vs Eager PyTorch and torch.compile
-• bench.cu — Standalone C++ microbenchmark with empty_k and copy_k controls
-• profile_vec4.cu — Nsight Compute (ncu) profiling harness
-• Makefile — Build & profiling automation
-• results/ — Saved profiler logs (ncu_vec4.txt, phase1_mobilenet.txt), CSVs, and benchmark plots
+## Implementation
 
-Quickstart
+- `grid.y` and `grid.z` together index the `N * C` planes, so there is no per-element division and no 65,535-plane limit.
+- A `float4` path is used when input and output are 16-byte aligned and `H * W` is divisible by 4. Otherwise a scalar kernel runs.
+- NaN propagates as it does in `torch.relu`.
+- The extension checks for launch errors, follows the input's device and rejects inputs that need gradients.
 
-bash
-# Install ninja if needed for PyTorch JIT compilation
-pip install ninja
+## Limitations
 
-# Run PyTorch C++ extension correctness tests & benchmark vs torch.compile
-make pytorch
+- No backward pass. Inputs must be 4D float32. Non-contiguous inputs are copied first.
+- Results come from a single T4.
 
-# Build profiling binary & collect Nsight Compute metrics
-make profile
-Use code with caution.
+## Files
+
+| File | Purpose |
+|---|---|
+| `kernels.cuh` | Scalar and `float4` kernels, dispatcher |
+| `baselines.cuh` | Unfused, 1D fused, copy and empty kernels |
+| `fused_ext.cu` | PyTorch C++ extension |
+| `test_ext.py` | Extension tests against eager PyTorch |
+| `test_vs_pytorch.py`, `fused.cu` | Baseline kernel tests |
+| `bench.cu`, `plot_sweep.py` | C++ microbenchmark and plot |
+| `bench_pytorch.py` | PyTorch benchmarks |
+| `profile_vec4.cu` | Nsight Compute harness |
+| `results/` | Profiler logs, CSVs, plots |
+
+## Running it
+
+Requires an NVIDIA GPU, the CUDA toolkit and PyTorch.
+
+```bash
+pip install ninja pandas matplotlib
+make test      # correctness
+make sweep     # C++ benchmark
+make pytorch   # PyTorch benchmarks
+make profile   # Nsight Compute metrics
+```

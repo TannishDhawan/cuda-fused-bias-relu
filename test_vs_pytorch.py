@@ -2,7 +2,7 @@ import subprocess, tempfile, os
 import numpy as np
 import torch
 
-BIN = "/content/fused"
+BIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fused")
 
 def check_case(name, x_np, b_np, block=256):
     N, C, H, W = x_np.shape

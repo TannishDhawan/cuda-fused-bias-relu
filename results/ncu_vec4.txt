@@ -1,27 +1,27 @@
-==PROF== Connected to process 3903 (/content/profile_vec4)
+==PROF== Connected to process 1573 (/content/fused-bias-relu/profile_vec4)
 ==PROF== Profiling "bias_relu_scalar" - 0: 0%....50%....100% - 3 passes
 ==PROF== Profiling "bias_relu_vec4" - 1: 0%....50%....100% - 3 passes
-==PROF== Disconnected from process 3903
-[3903] profile_vec4@127.0.0.1
-  bias_relu_scalar(const float *, const float *, float *, int, int) (784, 64, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+==PROF== Disconnected from process 1573
+[1573] profile_vec4@127.0.0.1
+  bias_relu_scalar(const float *, const float *, float *, int, int, long long) (784, 64, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
     Section: Command line profiler metrics
     -------------------------------------------------- ----------- ------------
     Metric Name                                        Metric Unit Metric Value
     -------------------------------------------------- ----------- ------------
-    dram__bytes.sum                                          Mbyte       114.06
-    dram__throughput.avg.pct_of_peak_sustained_elapsed           %        70.50
-    gpu__time_duration.sum                                      us       508.58
+    dram__bytes.sum                                          Mbyte       114.99
+    dram__throughput.avg.pct_of_peak_sustained_elapsed           %        65.49
+    gpu__time_duration.sum                                      us       550.88
     l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum          sector    2,007,040
     -------------------------------------------------- ----------- ------------
 
-  bias_relu_vec4(const float *, const float *, float *, int, int) (196, 64, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
+  bias_relu_vec4(const float *, const float *, float *, int, int, long long) (196, 64, 1)x(256, 1, 1), Context 1, Stream 7, Device 0, CC 7.5
     Section: Command line profiler metrics
     -------------------------------------------------- ----------- ------------
     Metric Name                                        Metric Unit Metric Value
     -------------------------------------------------- ----------- ------------
-    dram__bytes.sum                                          Mbyte       112.71
-    dram__throughput.avg.pct_of_peak_sustained_elapsed           %        85.29
-    gpu__time_duration.sum                                      us       418.62
+    dram__bytes.sum                                          Mbyte       112.72
+    dram__throughput.avg.pct_of_peak_sustained_elapsed           %        85.48
+    gpu__time_duration.sum                                      us       417.02
     l1tex__t_sectors_pipe_lsu_mem_global_op_ld.sum          sector    1,705,984
     -------------------------------------------------- ----------- ------------
 

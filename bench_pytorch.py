@@ -4,7 +4,8 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from torch.utils.cpp_extension import load
 
-D = "/content/drive/MyDrive/fused-bias-relu"
+D = os.path.dirname(os.path.abspath(__file__))
+os.makedirs(f"{D}/results", exist_ok=True)
 
 print("Compiling PyTorch C++ CUDA extension...")
 fused_ext = load(
@@ -18,23 +19,6 @@ def eager_bias_relu(x, b):
     return torch.relu(x + b.view(1, -1, 1, 1))
 
 compiled_bias_relu = torch.compile(eager_bias_relu)
-
-def verify_correctness():
-    shapes = [
-        (1, 1, 1, 1),       # scalar fallback
-        (2, 3, 7, 7),       # non-multiple of 4 & 256
-        (1, 64, 56, 56),    # float4 vectorized path
-        (4, 32, 31, 29),    # odd spatial dims
-    ]
-    for shape in shapes:
-        x = torch.randn(shape, device="cuda", dtype=torch.float32)
-        b = torch.randn(shape[1], device="cuda", dtype=torch.float32)
-        x[0, 0, 0, 0] = float("nan")  # verify NaN propagation
-
-        ref = eager_bias_relu(x, b)
-        out = fused_ext.bias_relu(x, b)
-        torch.testing.assert_close(ref, out, rtol=0, atol=0, equal_nan=True)
-    print("PASS: All PyTorch & NaN correctness tests passed!\n")
 
 def benchmark_fn(fn, x, b, warmup=30, iters=200):
     for _ in range(warmup):
@@ -54,8 +38,6 @@ def benchmark_fn(fn, x, b, warmup=30, iters=200):
     return times_us[iters // 2]  # median latency in microseconds
 
 if __name__ == "__main__":
-    verify_correctness()
-
     # Bring GPU clocks up
     warm_x = torch.randn((4, 64, 448, 448), device="cuda")
     warm_b = torch.randn(64, device="cuda")

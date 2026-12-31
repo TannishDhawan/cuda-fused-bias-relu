@@ -2,61 +2,69 @@
 #include <cuda_runtime.h>
 #include <cstdint>
 
-// 1. Scalar 2D-grid kernel (zero per-element integer division)
+// Fused relu(x + b[c]) on contiguous NCHW float32.
+// One row of blocks per (n, c) plane. Planes are spread over grid.y and grid.z
+// because a single grid dimension is capped at 65,535.
+
 __global__ void bias_relu_scalar(const float* __restrict__ x,
                                  const float* __restrict__ b,
                                  float* __restrict__ out,
-                                 int hw, int c) {
-    int nc = blockIdx.y;
+                                 int hw, int c, long long nc) {
+    long long plane = (long long)blockIdx.z * gridDim.y + blockIdx.y;
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx < hw) {
-        float bias = b[nc % c];
-        int offset = nc * hw + idx;
+    if (plane < nc && idx < hw) {
+        float bias = b[plane % c];
+        long long offset = plane * hw + idx;
         float v = x[offset] + bias;
         out[offset] = v < 0.0f ? 0.0f : v;  // preserves NaN
     }
 }
 
-// 2. Vectorized float4 2D-grid kernel (128-bit LDG.E.128 / STG.E.128 transactions)
+// Requires x and out to be 16-byte aligned and H*W divisible by 4.
 __global__ void bias_relu_vec4(const float* __restrict__ x,
                                const float* __restrict__ b,
                                float* __restrict__ out,
-                               int hw4, int c) {
-    int nc = blockIdx.y;
+                               int hw4, int c, long long nc) {
+    long long plane = (long long)blockIdx.z * gridDim.y + blockIdx.y;
     int idx4 = blockIdx.x * blockDim.x + threadIdx.x;
-    if (idx4 < hw4) {
-        float bias = b[nc % c];
-        int offset4 = nc * hw4 + idx4;
+    if (plane < nc && idx4 < hw4) {
+        float bias = b[plane % c];
+        long long offset4 = plane * hw4 + idx4;
 
-        const float4* x4 = reinterpret_cast<const float4*>(x);
-        float4* out4 = reinterpret_cast<float4*>(out);
-
-        float4 v = x4[offset4];
+        float4 v = reinterpret_cast<const float4*>(x)[offset4];
         v.x += bias; v.x = v.x < 0.0f ? 0.0f : v.x;
         v.y += bias; v.y = v.y < 0.0f ? 0.0f : v.y;
         v.z += bias; v.z = v.z < 0.0f ? 0.0f : v.z;
         v.w += bias; v.w = v.w < 0.0f ? 0.0f : v.w;
-
-        out4[offset4] = v;
+        reinterpret_cast<float4*>(out)[offset4] = v;
     }
 }
 
-// Dispatcher: uses float4 when 16-byte aligned and hw % 4 == 0, else scalar fallback
+constexpr int BIAS_RELU_BLOCK = 256;
+constexpr long long BIAS_RELU_MAX_Y = 32768;
+
+inline dim3 bias_relu_grid(int elems, long long nc) {
+    unsigned gx = (elems + BIAS_RELU_BLOCK - 1) / BIAS_RELU_BLOCK;
+    unsigned gy = static_cast<unsigned>(nc < BIAS_RELU_MAX_Y ? nc : BIAS_RELU_MAX_Y);
+    unsigned gz = static_cast<unsigned>((nc + gy - 1) / gy);
+    return dim3(gx, gy, gz);
+}
+
+// The caller must check for launch errors after this returns.
 inline void launch_bias_relu(const float* x, const float* b, float* out,
                              int N, int C, int H, int W, cudaStream_t stream = 0) {
     int hw = H * W;
-    int nc = N * C;
-    constexpr int BLOCK = 256;
+    long long nc = static_cast<long long>(N) * C;
+    if (hw == 0 || nc == 0) return;  // a zero-sized grid is an invalid launch
 
-    bool is_aligned = (reinterpret_cast<uintptr_t>(x) % 16 == 0) &&
-                      (reinterpret_cast<uintptr_t>(out) % 16 == 0);
+    bool aligned = (reinterpret_cast<uintptr_t>(x) % 16 == 0) &&
+                   (reinterpret_cast<uintptr_t>(out) % 16 == 0);
 
-    if (is_aligned && (hw % 4 == 0)) {
-        int hw4 = hw / 4;
-        dim3 grid((hw4 + BLOCK - 1) / BLOCK, nc);
-        bias_relu_vec4<<<grid, BLOCK, 0, stream>>>(x, b, out, hw4, C);
+    if (aligned && hw % 4 == 0) {
+        bias_relu_vec4<<<bias_relu_grid(hw / 4, nc), BIAS_RELU_BLOCK, 0, stream>>>(
+            x, b, out, hw / 4, C, nc);
     } else {
-        dim3 grid((hw + BLOCK - 1) / BLOCK, nc);
-        bias_relu_scalar<<<grid, BLOCK, 0, stream>>>(x, b, out, hw, C);
+        bias_relu_scalar<<<bias_relu_grid(hw, nc), BIAS_RELU_BLOCK, 0, stream>>>(
+            x, b, out, hw, C, nc);
     }
 }

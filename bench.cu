@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <random>
 #include <vector>
+#include "baselines.cuh"
 #include "kernels.cuh"
 
 #define CHECK(call) do { cudaError_t e = (call); if (e != cudaSuccess) { \
@@ -11,7 +12,7 @@
 int main() {
     const int shapes[][4] = {{1,64,1,1},{1,64,4,4},{1,64,8,8},{1,64,14,14},{1,64,28,28},
         {1,64,56,56},{1,64,112,112},{1,64,224,224},{1,64,448,448},{4,64,448,448}};
-    const char* names[] = {"empty","copy","add","relu","separate","fused"};
+    const char* names[] = {"empty","copy","add","relu","separate","fused","scalar2d","vec4"};
     const int max_n = 4*64*448*448, B = 256, TRIALS = 15;
 
     std::mt19937 rng(42);
@@ -39,6 +40,7 @@ int main() {
 
     for (auto& s : shapes) {
         int C = s[1], hw = s[2]*s[3], n = s[0]*C*hw, grid = (n+B-1)/B;
+        long long nc = (long long)s[0]*C;
         auto run = [&](int v) {
             switch (v) {
                 case 0: empty_k<<<1, 1>>>(); break;
@@ -48,12 +50,15 @@ int main() {
                 case 4: add_bias<<<grid, B>>>(x, b, tmp, n, hw, C);
                         relu<<<grid, B>>>(tmp, out, n); break;
                 case 5: bias_relu<<<grid, B>>>(x, b, out, n, hw, C); break;
+                case 6: bias_relu_scalar<<<bias_relu_grid(hw, nc), B>>>(x, b, out, hw, C, nc); break;
+                case 7: bias_relu_vec4<<<bias_relu_grid(hw/4, nc), B>>>(x, b, out, hw/4, C, nc); break;
             }
         };
         run(2);  // fill tmp so relu-only has valid input
         int iters = std::max(20, std::min(1000, 100000000 / n));
-        std::vector<float> t[6];
-        std::vector<int> order = {0,1,2,3,4,5};
+        std::vector<float> t[8];
+        std::vector<int> order = {0,1,2,3,4,5,6};
+        if (hw % 4 == 0) order.push_back(7);  // float4 needs H*W % 4 == 0
         for (int r = 0; r < TRIALS; ++r) {
             std::shuffle(order.begin(), order.end(), rng);  // remove order bias
             for (int v : order) {
@@ -67,7 +72,8 @@ int main() {
             }
         }
         CHECK(cudaGetLastError());
-        for (int v = 0; v < 6; ++v) {
+        for (int v = 0; v < 8; ++v) {
+            if (t[v].empty()) continue;
             std::sort(t[v].begin(), t[v].end());
             printf("%d,%s,%.3f,%.3f,%.3f\n", n, names[v], t[v][7], t[v][3], t[v][11]);
         }

@@ -18,9 +18,14 @@ int main() {
     dim3 grid_scalar((hw + 255) / 256, nc);
     dim3 grid_vec4((hw4 + 255) / 256, nc);
 
-    bias_relu_scalar<<<grid_scalar, 256>>>(x, b, out, hw, C);
-    bias_relu_vec4<<<grid_vec4, 256>>>(x, b, out, hw4, C);
-    cudaDeviceSynchronize();
+    bias_relu_scalar<<<grid_scalar, 256>>>(x, b, out, hw, C, nc);
+    bias_relu_vec4<<<grid_vec4, 256>>>(x, b, out, hw4, C, nc);
+    cudaError_t err = cudaGetLastError();
+    if (err == cudaSuccess) err = cudaDeviceSynchronize();
+    if (err != cudaSuccess) {
+        fprintf(stderr, "CUDA error: %s\n", cudaGetErrorString(err));
+        return 1;
+    }
 
     cudaFree(x); cudaFree(b); cudaFree(out);
     return 0;

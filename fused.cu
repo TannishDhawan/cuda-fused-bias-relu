@@ -16,7 +16,7 @@
         }                                                                      \
     } while (0)
 
-#include "kernels.cuh"
+#include "baselines.cuh"
 
 
 // Average time per call in microseconds using CUDA events
