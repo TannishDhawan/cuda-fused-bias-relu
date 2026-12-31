@@ -1,0 +1,26 @@
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                aten::cudnn_convolution        21.07%     100.099ms        27.12%     128.822ms      62.840us      24.617ms        38.75%      24.617ms      12.009us          2050  
+                         volta_sgemm_32x32_sliced1x4_nn         0.00%       0.000us         0.00%       0.000us       0.000us      11.276ms        17.75%      11.276ms      17.347us           650  
+                                 aten::cudnn_batch_norm        11.19%      53.169ms        27.80%     132.077ms      77.692us       9.667ms        15.22%       9.667ms       5.686us          1700  
+void cudnn::bn_fw_inf_1C11_kernel_NCHW<float, float,...         0.00%       0.000us         0.00%       0.000us       0.000us       9.667ms        15.22%       9.667ms       5.686us          1700  
+                                aten::_conv_depthwise2d         1.73%       8.232ms         4.58%      21.777ms      39.594us       8.031ms        12.64%       8.031ms      14.601us           550  
+void at::native::(anonymous namespace)::conv_depthwi...         0.00%       0.000us         0.00%       0.000us       0.000us       5.763ms         9.07%       5.763ms      14.407us           400  
+                                             aten::mean         2.65%      12.604ms         3.84%      18.252ms      36.504us       4.995ms         7.86%       4.995ms       9.990us           500  
+void at::native::reduce_kernel<512, 1, at::native::R...         0.00%       0.000us         0.00%       0.000us       0.000us       4.995ms         7.86%       4.995ms       9.990us           500  
+                                             aten::add_         3.25%      15.445ms         5.55%      26.369ms      21.975us       4.095ms         6.45%       4.095ms       3.412us          1200  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       4.095ms         6.45%       4.095ms       3.412us          1200  
+                                       aten::hardswish_         2.76%      13.101ms         4.67%      22.164ms      23.331us       3.653ms         5.75%       3.653ms       3.845us           950  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       3.653ms         5.75%       3.653ms       3.845us           950  
+                                  volta_sgemm_128x32_nn         0.00%       0.000us         0.00%       0.000us       0.000us       3.244ms         5.11%       3.244ms      12.978us           250  
+void at::native::vectorized_elementwise_kernel<4, at...         0.00%       0.000us         0.00%       0.000us       0.000us       2.623ms         4.13%       2.623ms       3.747us           700  
+std::enable_if<!(false), void>::type internal::gemvx...         0.00%       0.000us         0.00%       0.000us       0.000us       2.379ms         3.75%       2.379ms      15.861us           150  
+void at::native::(anonymous namespace)::conv_depthwi...         0.00%       0.000us         0.00%       0.000us       0.000us       2.268ms         3.57%       2.268ms      15.118us           150  
+void implicit_convolve_sgemm<float, float, int, 128,...         0.00%       0.000us         0.00%       0.000us       0.000us       2.265ms         3.56%       2.265ms      22.645us           100  
+                                              aten::mul         1.74%       8.264ms         2.61%      12.393ms      27.539us       2.158ms         3.40%       2.158ms       4.795us           450  
+void at::native::elementwise_kernel<128, 2, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us       2.158ms         3.40%       2.158ms       4.795us           450  
+                                            aten::addmm         0.80%       3.783ms         1.04%       4.924ms      49.237us       2.132ms         3.36%       2.132ms      21.324us           100  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 475.049ms
+Self CUDA time total: 63.523ms
